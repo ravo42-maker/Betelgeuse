@@ -21,6 +21,13 @@
 #include <immintrin.h>
 #endif
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#define INK2_ORACLE_TARGET(features) __declspec(noinline)
+#else
+#define INK2_ORACLE_TARGET(features) __attribute__((target(features)))
+#endif
+
 namespace ink2oracle {
 namespace {
 
@@ -158,7 +165,7 @@ struct I2O2Model {
 };
 
 #if defined(__x86_64__) || defined(_M_X64)
-__attribute__((target("avx2,avxvnni,fma")))
+INK2_ORACLE_TARGET("avx2,avxvnni,fma")
 static inline int32_t hsum_epi32(__m256i v) {
     const __m128i lo = _mm256_castsi256_si128(v);
     const __m128i hi = _mm256_extracti128_si256(v, 1);
@@ -168,10 +175,10 @@ static inline int32_t hsum_epi32(__m256i v) {
     return _mm_cvtsi128_si32(s);
 }
 
-__attribute__((target("avx2,avxvnni,fma")))
-static void gemv_vnni_rows(const Q8Mat & mat, const uint8_t * __restrict__ x_u8,
-                           const float * __restrict__ bias, const float * __restrict__ res_add,
-                           float * __restrict__ y, int r0, int r1, float act_scale, bool silu) {
+INK2_ORACLE_TARGET("avx2,avxvnni,fma")
+static void gemv_vnni_rows(const Q8Mat & mat, const uint8_t * __restrict x_u8,
+                           const float * __restrict bias, const float * __restrict res_add,
+                           float * __restrict y, int r0, int r1, float act_scale, bool silu) {
     const int K = mat.cols;
     const int8_t * W = mat.w.data();
     const float * rs = mat.scale.data();
@@ -188,10 +195,10 @@ static void gemv_vnni_rows(const Q8Mat & mat, const uint8_t * __restrict__ x_u8,
         __m256i acc3 = _mm256_setzero_si256();
         for (int k = 0; k < K; k += 32) {
             const __m256i xv = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(x_u8 + k));
-            acc0 = _mm256_dpbusd_epi32(acc0, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w0 + k)));
-            acc1 = _mm256_dpbusd_epi32(acc1, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w1 + k)));
-            acc2 = _mm256_dpbusd_epi32(acc2, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w2 + k)));
-            acc3 = _mm256_dpbusd_epi32(acc3, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w3 + k)));
+            acc0 = _mm256_dpbusd_avx_epi32(acc0, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w0 + k)));
+            acc1 = _mm256_dpbusd_avx_epi32(acc1, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w1 + k)));
+            acc2 = _mm256_dpbusd_avx_epi32(acc2, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w2 + k)));
+            acc3 = _mm256_dpbusd_avx_epi32(acc3, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(w3 + k)));
         }
         const int32_t d[4] = {
             hsum_epi32(acc0) - zp[r + 0],
@@ -210,7 +217,7 @@ static void gemv_vnni_rows(const Q8Mat & mat, const uint8_t * __restrict__ x_u8,
         __m256i acc = _mm256_setzero_si256();
         for (int k = 0; k < K; k += 32) {
             const __m256i xv = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(x_u8 + k));
-            acc = _mm256_dpbusd_epi32(acc, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wr + k)));
+            acc = _mm256_dpbusd_avx_epi32(acc, xv, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wr + k)));
         }
         const int32_t d = hsum_epi32(acc) - zp[r];
         float v = (float) d * (act_scale * rs[r]) + (bias ? bias[r] : 0.0f);
@@ -311,9 +318,9 @@ static void gemm_vnni_batch_rows(const Q8Mat & mat, const uint8_t * __restrict__
 }
 #endif
 
-static void gemv_scalar_rows(const Q8Mat & mat, const uint8_t * __restrict__ x_u8,
-                             const float * __restrict__ bias, const float * __restrict__ res_add,
-                             float * __restrict__ y, int r0, int r1, float act_scale, bool silu) {
+static void gemv_scalar_rows(const Q8Mat & mat, const uint8_t * __restrict x_u8,
+                             const float * __restrict bias, const float * __restrict res_add,
+                             float * __restrict y, int r0, int r1, float act_scale, bool silu) {
     const int K = mat.cols;
     for (int r = r0; r < r1; ++r) {
         const int8_t * wr = mat.w.data() + (size_t) r * K;
@@ -360,7 +367,7 @@ static inline float quantize_f32_to_u8(const float * src, uint8_t * dst, int n) 
 }
 
 #if defined(__x86_64__) || defined(_M_X64)
-__attribute__((target("avx2,f16c,fma")))
+INK2_ORACLE_TARGET("avx2,f16c,fma")
 static inline float hsum_f32_avx2(__m256 v) {
     const __m128 lo = _mm256_castps256_ps128(v);
     const __m128 hi = _mm256_extractf128_ps(v, 1);
@@ -370,8 +377,8 @@ static inline float hsum_f32_avx2(__m256 v) {
     return _mm_cvtss_f32(s);
 }
 
-__attribute__((target("avx2,f16c,fma")))
-static void copy_norm_fp16_avx2(const uint16_t * __restrict__ src, float * __restrict__ dst, int n) {
+INK2_ORACLE_TARGET("avx2,f16c,fma")
+static void copy_norm_fp16_avx2(const uint16_t * __restrict src, float * __restrict dst, int n) {
     __m256 acc = _mm256_setzero_ps();
     int i = 0;
     for (; i + 7 < n; i += 8) {
@@ -395,8 +402,8 @@ static void copy_norm_fp16_avx2(const uint16_t * __restrict__ src, float * __res
     for (; i < n; ++i) dst[i] *= inv;
 }
 
-__attribute__((target("avx2,f16c,fma")))
-static float rmsnorm_f32_avx2(const float * __restrict__ x, float * __restrict__ y, int n) {
+INK2_ORACLE_TARGET("avx2,f16c,fma")
+static float rmsnorm_f32_avx2(const float * __restrict x, float * __restrict y, int n) {
     __m256 acc = _mm256_setzero_ps();
     int i = 0;
     for (; i + 7 < n; i += 8) {
@@ -415,8 +422,8 @@ static float rmsnorm_f32_avx2(const float * __restrict__ x, float * __restrict__
     return inv;
 }
 
-__attribute__((target("avx2,f16c,fma")))
-static float quantize_f32_to_u8_avx2(const float * __restrict__ src, uint8_t * __restrict__ dst, int n) {
+INK2_ORACLE_TARGET("avx2,f16c,fma")
+static float quantize_f32_to_u8_avx2(const float * __restrict src, uint8_t * __restrict dst, int n) {
     const __m256 sign_mask = _mm256_set1_ps(-0.0f);
     __m256 vmax = _mm256_set1_ps(1e-6f);
     int i = 0;
@@ -1196,7 +1203,25 @@ bool ConveyorRuntime::init(const OracleConfig & cfg, OracleHostIO * io, const fl
     impl_->cfg = cfg;
     impl_->io = io;
     impl_->bio = batch_io;
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(_MSC_VER) && defined(_M_X64)
+    int cpu[4];
+    __cpuid(cpu, 0);
+    if (cpu[0] >= 7) {
+        __cpuidex(cpu, 1, 0);
+        const int avx_state = (1 << 27) | (1 << 28); // OSXSAVE and AVX
+        if ((cpu[2] & avx_state) == avx_state && (_xgetbv(0) & 6) == 6) {
+            const bool f16c = (cpu[2] & (1 << 29)) != 0;
+            const bool fma = (cpu[2] & (1 << 12)) != 0;
+            __cpuidex(cpu, 7, 0);
+            const bool avx2 = (cpu[1] & (1 << 5)) != 0;
+            impl_->use_avx2_f16c = avx2 && f16c && fma;
+            if (avx2 && cpu[0] >= 1) {
+                __cpuidex(cpu, 7, 1);
+                impl_->use_vnni = (cpu[0] & (1 << 4)) != 0;
+            }
+        }
+    }
+#elif defined(__x86_64__) || defined(_M_X64)
     impl_->use_vnni = __builtin_cpu_supports("avxvnni") && __builtin_cpu_supports("avx2");
     impl_->use_avx2_f16c = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("f16c") && __builtin_cpu_supports("fma");
 #endif

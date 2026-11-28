@@ -9040,7 +9040,12 @@ int ink2_engine_main(int argc, char** argv) {
         E.oracle_d = (Engine::OracleStep*) dalloc(sizeof(Engine::OracleStep));
         CK(cudaMemset(E.oracle_d, 0, sizeof(Engine::OracleStep)));
         CK(cudaHostAlloc((void**) &E.oracle_h, sizeof(Engine::OracleStep), cudaHostAllocDefault));
-        oracle_dump_fp = std::fopen((std::filesystem::path(oracle_dump_dir) / "oracle_traj.bin").c_str(), "wb");
+        const auto dump_path = std::filesystem::path(oracle_dump_dir) / "oracle_traj.bin";
+#ifdef _WIN32
+        oracle_dump_fp = _wfopen(dump_path.c_str(), L"wb");
+#else
+        oracle_dump_fp = std::fopen(dump_path.c_str(), "wb");
+#endif
         if (!oracle_dump_fp) { std::fprintf(stderr, "cannot open oracle trajectory dump\n"); std::exit(1); }
     }
     if (g_spec_batch && spec_audit && !E.oracle_d) {
