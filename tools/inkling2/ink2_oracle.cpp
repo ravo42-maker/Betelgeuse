@@ -227,10 +227,10 @@ static void gemv_vnni_rows(const Q8Mat & mat, const uint8_t * __restrict x_u8,
 }
 
 template <int TB>
-__attribute__((target("avx2,avxvnni,fma")))
-static void gemm_vnni_batch_t(const Q8Mat & mat, const uint8_t * __restrict__ X_u8,
-                              const float * __restrict__ bias, const float * __restrict__ res_add,
-                              float * __restrict__ Y, int r0, int r1, const float * __restrict__ act_scale,
+INK2_ORACLE_TARGET("avx2,avxvnni,fma")
+static void gemm_vnni_batch_t(const Q8Mat & mat, const uint8_t * __restrict X_u8,
+                              const float * __restrict bias, const float * __restrict res_add,
+                              float * __restrict Y, int r0, int r1, const float * __restrict act_scale,
                               bool silu, int ld_res, int ld_y) {
     const int K = mat.cols;
     const int8_t * W = mat.w.data();
@@ -300,10 +300,10 @@ static void gemm_vnni_batch_t(const Q8Mat & mat, const uint8_t * __restrict__ X_
     }
 }
 
-__attribute__((target("avx2,avxvnni,fma")))
-static void gemm_vnni_batch_rows(const Q8Mat & mat, const uint8_t * __restrict__ X_u8,
-                                 const float * __restrict__ bias, const float * __restrict__ res_add,
-                                 float * __restrict__ Y, int r0, int r1, const float * __restrict__ act_scale,
+INK2_ORACLE_TARGET("avx2,avxvnni,fma")
+static void gemm_vnni_batch_rows(const Q8Mat & mat, const uint8_t * __restrict X_u8,
+                                 const float * __restrict bias, const float * __restrict res_add,
+                                 float * __restrict Y, int r0, int r1, const float * __restrict act_scale,
                                  bool silu, int T, int ld_res, int ld_y) {
     switch (T) {
         case 1: gemv_vnni_rows(mat, X_u8, bias, res_add, Y, r0, r1, act_scale[0], silu); break;
@@ -332,9 +332,9 @@ static void gemv_scalar_rows(const Q8Mat & mat, const uint8_t * __restrict x_u8,
     }
 }
 
-static void gemm_scalar_batch_rows(const Q8Mat & mat, const uint8_t * __restrict__ X_u8,
-                                   const float * __restrict__ bias, const float * __restrict__ res_add,
-                                   float * __restrict__ Y, int r0, int r1, const float * __restrict__ act_scale,
+static void gemm_scalar_batch_rows(const Q8Mat & mat, const uint8_t * __restrict X_u8,
+                                   const float * __restrict bias, const float * __restrict res_add,
+                                   float * __restrict Y, int r0, int r1, const float * __restrict act_scale,
                                    bool silu, int T, int ld_res, int ld_y) {
     const int K = mat.cols;
     for (int t = 0; t < T; ++t) {
