@@ -4,7 +4,7 @@ import unittest
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 
-from local_api import CompletionDecoder, normalize_request
+from local_api import CompletionDecoder, decode_images, normalize_request
 
 
 class LocalApiTests(unittest.TestCase):
@@ -54,6 +54,15 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(messages[0]["tool_calls"][0]["function"]["arguments"], {"key": 1})
         self.assertEqual(messages[1], result)
 
+    def test_image_content(self):
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AQID"}}
+        user = {"role": "user", "content": [{"type": "text", "text": "what is this"}, image]}
+        messages, _ = normalize_request({"messages": [user]})
+        self.assertEqual(decode_images(messages[0]["content"]), [b"\x01\x02\x03"])
+        with self.assertRaises(ValueError):
+            decode_images([{"type": "image_url", "image_url": {"url": "http://example.com/a.png"}}])
+        with self.assertRaises(ValueError):
+            normalize_request({"messages": [{"role": "assistant", "content": [image]}]})
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,24 +2,41 @@
 
 import argparse
 import atexit
+import base64
 import json
 import math
 import os
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from jinja2 import Environment, TemplateError
 from tokenizers import Tokenizer
 from tokenizers.decoders import DecodeStream
 
 MODEL = "Inkling-2-Mini"
-MAX_REQUEST_BYTES = 4 * 1024 * 1024
+MAX_REQUEST_BYTES = 32 * 1024 * 1024
 DEFAULTS = {"temperature": 0.6, "top_p": 0.95, "top_k": 0, "min_p": 0.0}
+
+
+def decode_images(content):
+    images = []
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") not in ("text", "image_url"):
+            raise ValueError("Only text and image message content is supported.")
+        if part["type"] == "text":
+            continue
+        url = part.get("image_url")
+        url = url.get("url") if isinstance(url, dict) else url
+        if not isinstance(url, str) or not url.startswith("data:image/") or ";base64," not in url:
+            raise ValueError("Images must be base64 data URLs.")
+        images.append(base64.b64decode(url.partition(";base64,")[2], validate=True))
+    return images
 
 
 def normalize_request(request):
@@ -37,7 +54,7 @@ def normalize_request(request):
             content = "\n".join(part["text"] for part in content)
         if content is None and role == "assistant":
             content = ""
-        if not isinstance(content, str):
+        if not isinstance(content, str) and not (isinstance(content, list) and role in {"user", "tool"}):
             raise ValueError("Only text message content is supported.")
         item["content"] = content
         if role == "tool" and not isinstance(item.get("tool_call_id"), str):
@@ -185,8 +202,9 @@ class Engine:
                 self.process.kill()
         self.log.close()
 
-    def generate(self, ids, limit, options, decoder, emit):
-        params = " ".join(f"{key}={value}" for key, value in options.items())
+    def generate(self, ids, limit, options, images, decoder, emit):
+        params = " ".join([f"{key}={value}" for key, value in options.items()]
+                          + [f"image={quote(str(path), safe='/:')}" for path in images])
         tokens = ",".join(map(str, ids))
         with self.lock:
             self.send(f"GEN {limit} {params} {tokens}")
@@ -260,7 +278,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
             return self.write_json({
                 "model_alias": MODEL, "model_path": str(self.server.engine.checkpoint), "total_slots": 1,
                 "default_generation_settings": {"n_ctx": self.server.engine.context, "params": DEFAULTS},
-                "modalities": {"vision": False, "audio": False},
+                "modalities": {"vision": True, "audio": False},
                 "ui_settings": {}, "cors_proxy_enabled": False,
             })
         if route == "/tools":
@@ -278,7 +296,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", 0))
             if not 0 < length <= MAX_REQUEST_BYTES:
-                raise ValueError("The request body must be between 1 byte and 4 MiB.")
+                raise ValueError("The request body must be between 1 byte and 32 MiB.")
             request = json.loads(self.rfile.read(length))
             if route == "/v1/streams/lookup":
                 return self.write_json([])
@@ -288,6 +306,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
                 return self.write_json({"error": {"message": "Model not found."}}, 404)
             messages, tools = normalize_request(request)
             engine = self.server.engine
+            images = [image for item in messages if isinstance(item["content"], list)
+                      for image in decode_images(item["content"])]
             ids = engine.encode(messages, tools, request.get("reasoning_effort", "none"))
             decoder = CompletionDecoder(engine.tokenizer, {tool["function"]["name"] for tool in tools},
                                         request.get("parallel_tool_calls", True))
@@ -303,11 +323,15 @@ class ChatHandler(SimpleHTTPRequestHandler):
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError, TemplateError) as error:
             return self.write_json({"error": {"message": str(error)}}, 400)
         try:
-            self.complete(request.get("stream", False), ids, limit, options, decoder)
+            with tempfile.TemporaryDirectory() as folder:
+                paths = [Path(folder) / str(index) for index in range(len(images))]
+                for path, image in zip(paths, images):
+                    path.write_bytes(image)
+                self.complete(request.get("stream", False), ids, limit, options, paths, decoder)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
-    def complete(self, stream, ids, limit, options, decoder):
+    def complete(self, stream, ids, limit, options, images, decoder):
         base = {"id": "chatcmpl-" + uuid.uuid4().hex, "created": int(time.time()), "model": MODEL}
         message = {"role": "assistant", "content": ""}
 
@@ -335,7 +359,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
             chunk({"role": "assistant"})
         try:
             generated, prompt, pp_ms, decode_ms, finish, cached, ttft = self.server.engine.generate(
-                ids, limit, options, decoder, chunk if stream else collect
+                ids, limit, options, images, decoder, chunk if stream else collect
             )
         except (OSError, RuntimeError) as error:
             body = {"error": {"message": str(error)}}
