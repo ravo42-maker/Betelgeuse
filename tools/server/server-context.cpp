@@ -1919,7 +1919,7 @@ private:
             const bool allow_tuning_override = std::getenv("INK2_ALLOW_TUNING_OVERRIDE") != nullptr;
             const auto set_engine_env = [allow_tuning_override](const char * name, const char * value) {
                 if (!allow_tuning_override || std::getenv(name) == nullptr) {
-                    setenv(name, value, 1);
+                    common_set_env(name, value);
                 }
             };
             set_engine_env("STRATA_NUMA_POOL", "0");
@@ -1928,19 +1928,19 @@ private:
             set_engine_env("INK2_OFF_MARGIN_MIB", "64");
             if (allow_tuning_override) {
                 if (const char * env = std::getenv("INK2_MX_POOL_FRACTION"); env != nullptr && env[0] != '\0') {
-                    setenv("INK2_MX_POOL_FRACTION", env, 1);
+                    common_set_env("INK2_MX_POOL_FRACTION", env);
                 }
             } else {
-                unsetenv("INK2_MX_POOL_FRACTION");
+                common_set_env("INK2_MX_POOL_FRACTION", "");
             }
             set_engine_env("INK2_PIN_HOST_MIB", "512");
             set_engine_env("INK2_RING_EXTRA", "0");
             set_engine_env("INK2_GPU_FETCH", "1");
-            unsetenv("INK2_NUMA_POOL");
-            unsetenv("INK2_SPEC_DRAFT_N_MAX");
-            unsetenv("INK2_SPEC_FORCE");
+            common_set_env("INK2_NUMA_POOL", "");
+            common_set_env("INK2_SPEC_DRAFT_N_MAX", "");
+            common_set_env("INK2_SPEC_FORCE", "");
             if (!native_dspark) {
-                unsetenv("INK2_SPEC_DIAG");
+                common_set_env("INK2_SPEC_DIAG", "");
             }
 
             std::filesystem::path route_profile;
