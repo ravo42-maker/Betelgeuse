@@ -7839,7 +7839,7 @@ void validate_draft_checkpoint(Ckpt& mk) {
         for (int64_t dim : shape) bytes *= dim;
         if (it == mk.st.tensors.end() || it->second.dtype != "BF16" || it->second.shape != shape ||
             it->second.begin > it->second.end || it->second.end - it->second.begin != bytes ||
-            mk.st.data_start > mk.mapped_size || it->second.end > mk.mapped_size - mk.st.data_start) {
+            mk.st.data_start > mk.mapping.size || it->second.end > mk.mapping.size - mk.st.data_start) {
             throw std::runtime_error("invalid native DSpark tensor: " + name);
         }
     };
@@ -7878,7 +7878,7 @@ void validate_draft_checkpoint(Ckpt& mk) {
         if (range.first != end) throw std::runtime_error("invalid native DSpark tensor offsets");
         end = range.second;
     }
-    if (end != mk.mapped_size - mk.st.data_start) throw std::runtime_error("invalid native DSpark payload size");
+    if (end != mk.mapping.size - mk.st.data_start) throw std::runtime_error("invalid native DSpark payload size");
 }
 
 void draft_load(const std::string& path) {
