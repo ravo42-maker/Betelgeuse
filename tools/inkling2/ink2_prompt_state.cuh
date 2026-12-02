@@ -30,10 +30,17 @@ bool prompt_state_header(std::vector<uint64_t>& header, int n, size_t device_byt
     if (mixed_fmt) for (const auto& visit : g_latent.v) header.push_back(visit.rank ? (uint64_t) visit.fmt : 0);
     const char* files[] = {E.ck->path.c_str(), g_latent.active ? std::getenv("INK2_KV_LATENT") : nullptr};
     for (const char* path : files) {
+#ifdef _WIN32
+        // No inode on Windows. Size and write time identify the file.
+        struct _stat64 st {};
+        if (path && _stat64(path, &st) != 0) return false;
+        header.insert(header.end(), {(uint64_t) st.st_dev, (uint64_t) 0, (uint64_t) st.st_size, (uint64_t) st.st_mtime, (uint64_t) 0});
+#else
         struct stat st {};
         if (path && stat(path, &st) != 0) return false;
         header.insert(header.end(), {(uint64_t) st.st_dev, (uint64_t) st.st_ino, (uint64_t) st.st_size,
                        (uint64_t) st.st_mtim.tv_sec, (uint64_t) st.st_mtim.tv_nsec});
+#endif
     }
     return true;
 }
@@ -53,11 +60,15 @@ bool prompt_state_io(const std::string& path, const std::vector<int>& ids, vec& 
     std::string temp = path + ".partial.XXXXXX";
     FILE* fp = nullptr;
     if (save) {
+#ifdef _WIN32
+        if (_mktemp_s(temp.data(), temp.size() + 1) == 0) fp = std::fopen(temp.c_str(), "wbx");
+#else
         const int fd = mkstemp(temp.data());
         if (fd >= 0) {
             fp = fdopen(fd, "wb");
             if (!fp) { close(fd); unlink(temp.c_str()); }
         }
+#endif
     } else {
         fp = std::fopen(path.c_str(), "rb");
     }
@@ -73,9 +84,14 @@ bool prompt_state_io(const std::string& path, const std::vector<int>& ids, vec& 
     if (save) {
         ok = transfer(header.data(), header.size() * sizeof(uint64_t));
     } else {
-        struct stat st {};
         std::vector<uint64_t> file_header(header.size());
+#ifdef _WIN32
+        struct _stat64 st {};
+        ok = _fstat64(_fileno(fp), &st) == 0 && (st.st_mode & _S_IFREG) != 0 && (uint64_t) st.st_size == expected
+#else
+        struct stat st {};
         ok = fstat(fileno(fp), &st) == 0 && S_ISREG(st.st_mode) && st.st_size == (off_t) expected
+#endif
              && transfer(file_header.data(), file_header.size() * sizeof(uint64_t)) && file_header == header;
     }
     ok = ok && transfer(file_ids.data(), ids.size() * sizeof(int)) && file_ids == ids
@@ -97,11 +113,21 @@ bool prompt_state_io(const std::string& path, const std::vector<int>& ids, vec& 
             if (!ok) break;
         }
     }
+#ifdef _WIN32
+    if (save && ok) ok = std::fflush(fp) == 0 && _commit(_fileno(fp)) == 0;
+#else
     if (save && ok) ok = std::fflush(fp) == 0 && fsync(fileno(fp)) == 0;
+#endif
     if (std::fclose(fp) != 0) ok = false;
     if (save) {
+#ifdef _WIN32
+        // A move without replace fails when the target exists, same as link().
+        if (ok) ok = MoveFileExA(temp.c_str(), path.c_str(), 0) != 0;
+        if (!ok) DeleteFileA(temp.c_str());
+#else
         if (ok) ok = link(temp.c_str(), path.c_str()) == 0;
         unlink(temp.c_str());
+#endif
     }
     if (!ok) {
         std::fprintf(stderr, "prompt state: %s failed (file exists, incomplete, incompatible, or I/O error): %s\n",
@@ -126,14 +152,24 @@ struct DecodeTrace {
 
     bool begin(const char* path) {
         if (!path || !*path) return true;
+#ifdef _WIN32
+        library = LoadLibraryA(path);
+        if (!library) {
+            std::fprintf(stderr, "decode trace: cannot load %s\n", path);
+            return false;
+        }
+        auto symbol = [&](const char* name) { return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name)); };
+#else
         library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
         if (!library) {
             std::fprintf(stderr, "decode trace: %s\n", dlerror());
             return false;
         }
-        auto start = reinterpret_cast<int (*)()>(dlsym(library, "ink2_cupti_start"));
-        mark = reinterpret_cast<void (*)(const char*, int)>(dlsym(library, "ink2_cupti_mark"));
-        stop = reinterpret_cast<void (*)()>(dlsym(library, "ink2_cupti_stop"));
+        auto symbol = [&](const char* name) { return dlsym(library, name); };
+#endif
+        auto start = reinterpret_cast<int (*)()>(symbol("ink2_cupti_start"));
+        mark = reinterpret_cast<void (*)(const char*, int)>(symbol("ink2_cupti_mark"));
+        stop = reinterpret_cast<void (*)()>(symbol("ink2_cupti_stop"));
         if (start && mark && stop && start()) return true;
         std::fprintf(stderr, "decode trace: failed to start %s\n", path);
         return false;

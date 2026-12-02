@@ -67,6 +67,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <io.h>
+#include <sys/stat.h>
 #else
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -9567,11 +9569,15 @@ int ink2_engine_main(int argc, char** argv) {
             }
             std::unique_ptr<FILE, decltype(&std::fclose)> audit_logits(nullptr, std::fclose);
             if (teacher_out) {
+#ifdef _WIN32
+                audit_logits.reset(std::fopen(teacher_out, "wbx"));
+#else
                 const int fd = open(teacher_out, O_WRONLY | O_CREAT | O_EXCL, 0600);
                 if (fd >= 0) {
                     if (FILE* fp = fdopen(fd, "wb")) audit_logits.reset(fp);
                     else close(fd);
                 }
+#endif
                 if (!audit_logits) {
                     if (profile.stop) profile.stop();
                     ink2_emit("ERR cannot create attention audit logits file");
