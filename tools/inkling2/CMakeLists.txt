@@ -15,6 +15,10 @@ target_compile_options(ink2-engine PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:--default-stream=per-thread>
     $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wall>
     $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wextra>)
+if (MSVC)
+    # CCCL headers need the conforming preprocessor
+    target_compile_options(ink2-engine PRIVATE "$<$<COMPILE_LANGUAGE:CUDA>:SHELL:-Xcompiler /Zc:preprocessor>")
+endif()
 set_target_properties(ink2-engine PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
 
 add_executable(llama-ink2 ink2_main.cpp)
