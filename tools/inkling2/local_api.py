@@ -209,7 +209,7 @@ class Engine:
                         if int(processed) % 4096 == 0 or processed == total:
                             print(f"Prefill {processed}/{total} tokens at {rate} tokens/s", flush=True)
                     elif kind == "DONE":
-                        generated, prompt, pp_ms, decode_ms, reason, _, _, cached, _, ttft = payload.split()
+                        generated, prompt, pp_ms, decode_ms, reason, _, _, cached, _, ttft = payload.split()[:10]
                         return int(generated), int(prompt), float(pp_ms), float(decode_ms), reason, int(cached), float(ttft)
                     elif kind == "ERR":
                         raise RuntimeError(payload)
